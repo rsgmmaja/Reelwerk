@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reelwerk</title>
+<style>
+:root{--bg:#f4f1ea;--ink:#16140f;--muted:#6b665c;--line:#d8d2c4;--accent:#ff4d1c;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#15130f;--ink:#f4f1ea;--muted:#a39d90;--line:#35312a;--card:#1e1b16}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:40px 16px}
+h1{font-size:44px;letter-spacing:-.03em;margin:0}
+h1 span{color:var(--accent)}
+.lead{color:var(--muted);margin:4px 0 32px}
+fieldset{border:0;padding:0;margin:0 0 24px}
+legend{font-weight:700;margin-bottom:8px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opts label{flex:1 1 140px;border:1.5px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;background:var(--card)}
+.opts label:has(input:checked){border-color:var(--accent)}
+.opts input{accent-color:var(--accent)}
+.opts small{display:block;color:var(--muted)}
+input[type=file],select,input[type=number]{width:100%;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+.row{display:flex;gap:12px;align-items:center}
+button{width:100%;padding:14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:700 18px system-ui;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+#status{margin:16px 0;color:var(--muted);min-height:1.5em}
+#status.err{color:var(--accent)}
+video{width:100%;max-height:70vh;border-radius:12px;background:#000;display:none}
+a.dl{display:none;margin-top:8px;color:var(--accent);font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Reel<span>werk</span></h1>
+<p class="lead">Video rein, fertiges Reel raus: geschnitten, untertitelt, im richtigen Format.</p>
+
+<form id="f">
+  <fieldset>
+    <legend>Reel-Stil</legend>
+    <div class="opts">
+      <label><input type="radio" name="style" value="podcast" checked> Podcast / Talk<small>Ein langes Video, Pausen raus, Untertitel</small></label>
+      <label><input type="radio" name="style" value="bts"> Behind the Scenes<small>Mehrere Clips + Sprachmemo</small></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Format</legend>
+    <div class="opts">
+      <label><input type="radio" name="format" value="9:16" checked> 9:16<small>Reels, Stories</small></label>
+      <label><input type="radio" name="format" value="1:1"> 1:1<small>Feed</small></label>
+      <label><input type="radio" name="format" value="16:9"> 16:9<small>YouTube</small></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend id="filesLabel">Video</legend>
+    <input type="file" id="files" accept="video/*" required>
+  </fieldset>
+
+  <fieldset id="voiceBox" hidden>
+    <legend>Sprachmemo</legend>
+    <input type="file" id="voice" accept="audio/*,video/*">
+  </fieldset>
+
+  <fieldset id="hlBox">
+    <legend>Highlight</legend>
+    <div class="row">
+      <label><input type="checkbox" id="highlight"> Nur die beste Stelle, max.</label>
+      <input type="number" id="maxLen" value="45" min="10" max="90" style="width:90px"> Sek.
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Sprache</legend>
+    <select id="language">
+      <option value="de">Deutsch</option><option value="en">Englisch</option>
+      <option value="it">Italienisch</option><option value="fr">Französisch</option><option value="es">Spanisch</option>
+    </select>
+  </fieldset>
+
+  <button id="go">Reel erstellen</button>
+</form>
+
+<p id="status" role="status"></p>
+<video id="out" controls playsinline></video>
+<a class="dl" id="dl" download="reel.mp4">Reel herunterladen</a>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const style = () => document.querySelector("[name=style]:checked").value;
+
+document.querySelectorAll("[name=style]").forEach((r) => r.onchange = () => {
+  const bts = style() === "bts";
+  $("files").multiple = bts;
+  $("filesLabel").textContent = bts ? "Clips (mehrere auswählen)" : "Video";
+  $("voiceBox").hidden = !bts;
+  $("voice").required = bts;
+  $("hlBox").hidden = bts;
+});
+
+async function upload(file) {
+  const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j.id;
+}
+
+const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
+
+$("f").onsubmit = async (e) => {
+  e.preventDefault();
+  $("go").disabled = true;
+  $("out").style.display = $("dl").style.display = "none";
+  try {
+    say("Lade Dateien hoch …");
+    const files = [];
+    for (const f of $("files").files) files.push(await upload(f));
+    const voice = style() === "bts" ? await upload($("voice").files[0]) : null;
+    const r = await fetch("/api/jobs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      style: style(), format: document.querySelector("[name=format]:checked").value, files, voice,
+      language: $("language").value, highlight: $("highlight").checked, maxLen: $("maxLen").value,
+    }) });
+    const { id, error } = await r.json();
+    if (!r.ok) throw new Error(error);
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 2000));
+      const s = await (await fetch("/api/jobs/" + id)).json();
+      if (s.status === "fehler") throw new Error(s.error);
+      if (s.status === "fertig") break;
+      say(s.status + " …");
+    }
+    const src = "/api/jobs/" + id + "/reel.mp4";
+    $("out").src = $("dl").href = src;
+    $("out").style.display = $("dl").style.display = "block";
+    say("Fertig!");
+  } catch (err) {
+    say("Fehler: " + err.message, true);
+  } finally {
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>

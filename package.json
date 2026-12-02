@@ -1,0 +1,23 @@
+{
+  "name": "reelwerk",
+  "version": "1.0.0",
+  "description": "Reels automatisch schneiden: Whisper, ffmpeg, HyperFrames",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test src/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rsgmmaja/reelwerk.git"
+  },
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/rsgmmaja/reelwerk/issues"
+  },
+  "homepage": "https://github.com/rsgmmaja/reelwerk#readme",
+  "dependencies": {
+    "hyperframes": "^0.10.8"
+  },
+  "type": "module"
+}
