@@ -25,7 +25,7 @@ Beim ersten Transkribieren lädt Whisper sein Modell von huggingface.co.
 
 ## Aufbau
 
-- `public/index.html`: Weboberfläche
+- `public/index.html`: Weboberfläche, gestaltet nach `DESIGN.md` (Framer-Vorlage aus awesome-design-md)
 - `server.js`: Upload, Aufträge, Download
 - `src/pipeline.js`: Transkription, Schnitt, Komposition, Render
 - `src/edit.js`: reine Schnittlogik (Pausen, Highlight, Untertitelgruppen), getestet in `src/edit.test.js`

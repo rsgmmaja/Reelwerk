@@ -4,37 +4,53 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reelwerk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@500&family=Inter:opsz,wght@14..32,400..700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f4f1ea;--ink:#16140f;--muted:#6b665c;--line:#d8d2c4;--accent:#ff4d1c;--card:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#15130f;--ink:#f4f1ea;--muted:#a39d90;--line:#35312a;--card:#1e1b16}}
+/* Tokens from DESIGN.md (dark-only by design). GT Walsheim -> Geist, its listed open substitute. */
+:root{
+  --canvas:#090909;--surface-1:#141414;--surface-2:#1c1c1c;--hairline:#262626;
+  --ink:#fff;--ink-muted:#999;--accent:#0099ff;--on-primary:#000;
+  --violet:#6a4cf5;--magenta:#d44df0;--orange:#ff7a3d;--coral:#ff5577;
+  --display:"Geist","Inter",system-ui,sans-serif;--body:"Inter",system-ui,sans-serif;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:640px;margin:0 auto;padding:40px 16px}
-h1{font-size:44px;letter-spacing:-.03em;margin:0}
-h1 span{color:var(--accent)}
-.lead{color:var(--muted);margin:4px 0 32px}
-fieldset{border:0;padding:0;margin:0 0 24px}
-legend{font-weight:700;margin-bottom:8px}
+body{margin:0;background:var(--canvas);color:var(--ink);font:400 15px/1.3 var(--body);letter-spacing:-.01em;
+  font-feature-settings:"cv01","cv05","cv09","cv11","ss03"}
+main{max-width:720px;margin:0 auto;padding:96px 16px}
+h1{font:500 clamp(62px,14vw,110px)/.85 var(--display);letter-spacing:-.05em;margin:0}
+.lead{color:var(--ink-muted);font-size:18px;margin:20px 0 40px;max-width:30em}
+.spot{border-radius:30px;padding:32px;margin-bottom:40px;font-size:24px;line-height:1.3;
+  background:linear-gradient(135deg,var(--violet),var(--magenta) 60%,var(--orange))}
+fieldset{border:0;padding:0;margin:0 0 30px;min-width:0}
+legend{font:500 13px/1.2 var(--body);color:var(--ink-muted);margin-bottom:12px;padding:0}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
-.opts label{flex:1 1 140px;border:1.5px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;background:var(--card)}
-.opts label:has(input:checked){border-color:var(--accent)}
-.opts input{accent-color:var(--accent)}
-.opts small{display:block;color:var(--muted)}
-input[type=file],select,input[type=number]{width:100%;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
-.row{display:flex;gap:12px;align-items:center}
-button{width:100%;padding:14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:700 18px system-ui;cursor:pointer}
-button:disabled{opacity:.5;cursor:wait}
-#status{margin:16px 0;color:var(--muted);min-height:1.5em}
-#status.err{color:var(--accent)}
-video{width:100%;max-height:70vh;border-radius:12px;background:#000;display:none}
-a.dl{display:none;margin-top:8px;color:var(--accent);font-weight:700}
+.opts label{flex:1 1 150px;border-radius:15px;padding:15px 20px;cursor:pointer;background:var(--surface-1);font-weight:500}
+.opts label:has(input:checked){background:var(--surface-2);box-shadow:0 0 0 1px rgba(0,153,255,.6)}
+.opts label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.opts input[type=radio]{position:absolute;opacity:0}
+.opts small{display:block;color:var(--ink-muted);font-weight:400;margin-top:4px}
+input[type=file],select,input[type=number]{width:100%;padding:10px 14px;border:0;border-radius:10px;background:var(--surface-1);color:var(--ink);font:inherit}
+input:focus-visible,select:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent)}
+input[type=file]::file-selector-button{margin-right:12px;padding:8px 14px;border:0;border-radius:100px;background:var(--surface-2);color:var(--ink);font:500 14px var(--body);cursor:pointer}
+input[type=checkbox]{accent-color:var(--accent)}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.row label{display:flex;gap:8px;align-items:center}
+button{padding:14px 28px;min-height:48px;border:0;border-radius:100px;background:var(--ink);color:var(--on-primary);font:500 16px var(--body);cursor:pointer;transition:transform .1s}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.4;cursor:wait}
+#status{margin:20px 0;color:var(--ink-muted);min-height:1.3em}
+#status.err{color:var(--coral)}
+video{width:100%;max-height:70vh;border-radius:20px;background:var(--surface-1);display:none}
+a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-radius:100px;background:var(--surface-1);color:var(--ink);font-weight:500;text-decoration:none}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-<h1>Reel<span>werk</span></h1>
+<h1>Reelwerk</h1>
 <p class="lead">Video rein, fertiges Reel raus: geschnitten, untertitelt, im richtigen Format.</p>
+<div class="spot">Pausen raus, Untertitel drauf, Format gewählt. Den Rest macht Reelwerk.</div>
 
 <form id="f">
   <fieldset>
