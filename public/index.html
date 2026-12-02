@@ -66,6 +66,11 @@ a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-rad
 #words span.emph{background:linear-gradient(135deg,var(--violet),var(--magenta));color:#fff}
 #words span.now{box-shadow:0 0 0 1px var(--accent)}
 .legend{display:flex;gap:15px;flex-wrap:wrap;color:var(--ink-muted);font-size:13px;margin-top:10px}
+#words span.br::before{content:"🎞 "}
+.blist{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+.blist button{padding:4px;min-height:0;border-radius:12px;background:var(--surface-1);outline:0}
+.blist button[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent)}
+.blist img,.blist video{display:block;width:72px;height:96px;object-fit:cover;border-radius:8px;position:static}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
 </style>
 </head>
@@ -137,13 +142,25 @@ a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-rad
     <label><input type="radio" name="tool" value="cut" checked> ✂ Schneiden</label>
     <label><input type="radio" name="tool" value="emph"> ★ Betonen</label>
     <label><input type="radio" name="tool" value="text"> ✎ Text ändern</label>
+    <label><input type="radio" name="tool" value="broll"> 🎞 B-Roll</label>
     <label><input type="radio" name="tool" value="play"> ▶ Anhören</label>
+  </div>
+  <div id="brollBox" hidden>
+    <div class="row">
+      <input type="file" id="brollFiles" accept="video/*,image/*" multiple aria-label="B-Roll hochladen" style="flex:1 1 240px">
+      <div class="tools" role="radiogroup" aria-label="B-Roll-Layout" style="margin:0">
+        <label><input type="radio" name="layout" value="split" checked> Geteilt</label>
+        <label><input type="radio" name="layout" value="full"> Vollbild</label>
+      </div>
+    </div>
+    <div id="brollList" class="blist"></div>
+    <p class="hint">B-Roll auswählen, dann auf das Wort klicken, bei dem sie erscheinen soll. Nochmal klicken entfernt sie.</p>
   </div>
   <div class="editor">
     <video id="src" controls playsinline preload="metadata"></video>
     <div>
       <div id="words"></div>
-      <div class="legend"><span><s>durchgestrichen</s> = wird rausgeschnitten</span><span>farbig = großes animiertes Schlagwort</span></div>
+      <div class="legend"><span><s>durchgestrichen</s> = wird rausgeschnitten</span><span>farbig = große animierte Schlagzeile</span><span>🎞 = B-Roll ab hier</span></div>
     </div>
   </div>
   <div class="actions">
@@ -162,7 +179,7 @@ const $ = (id) => document.getElementById(id);
 const style = () => document.querySelector("[name=style]:checked").value;
 const tool = () => document.querySelector("[name=tool]:checked").value;
 const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
-let jobId = null, words = [];
+let jobId = null, words = [], brolls = [], pickedBroll = null;
 
 document.querySelectorAll("[name=style]").forEach((r) => r.onchange = () => {
   const bts = style() === "bts";
@@ -195,7 +212,7 @@ function drawWords() {
   $("words").replaceChildren(...words.map((w, i) => {
     const s = document.createElement("span");
     s.textContent = w.text;
-    s.className = (w.cut ? "cut " : "") + (w.emph ? "emph" : "");
+    s.className = (w.cut ? "cut " : "") + (w.emph ? "emph " : "") + (w.broll ? "br" : "");
     s.dataset.i = i;
     s.title = w.start.toFixed(1) + " s";
     return [s, " "];
@@ -209,6 +226,11 @@ $("words").onclick = (e) => {
   const t = tool();
   if (t === "cut") w.cut = !w.cut;
   if (t === "emph") w.emph = !w.emph;
+  if (t === "broll") {
+    if (w.broll) w.broll = null;
+    else if (pickedBroll) w.broll = { file: pickedBroll, layout: document.querySelector("[name=layout]:checked").value };
+    else return say("Erst eine B-Roll hochladen und auswählen.", true);
+  }
   if (t === "text") { const v = prompt("Wort ändern:", w.text); if (v?.trim()) w.text = v.trim(); }
   $("src").currentTime = w.start;
   if (t === "play") $("src").play();
@@ -253,12 +275,40 @@ $("f").onsubmit = async (e) => {
   }
 };
 
+document.querySelectorAll("[name=tool]").forEach((r) => r.onchange = () => { $("brollBox").hidden = tool() !== "broll"; });
+
+function drawBrolls() {
+  $("brollList").replaceChildren(...brolls.map((id) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-pressed", id === pickedBroll);
+    b.setAttribute("aria-label", "B-Roll auswählen");
+    const media = document.createElement(/\.(png|jpe?g|webp)$/i.test(id) ? "img" : "video");
+    media.src = "/api/uploads/" + id;
+    media.muted = true;
+    b.append(media);
+    b.onclick = () => { pickedBroll = id; drawBrolls(); };
+    return b;
+  }));
+}
+
+$("brollFiles").onchange = async () => {
+  try {
+    say("Lade B-Roll hoch …");
+    for (const file of $("brollFiles").files) brolls.push(await upload(file));
+    pickedBroll = brolls.at(-1);
+    drawBrolls();
+    say("");
+  } catch (err) { say("Fehler: " + err.message, true); }
+  $("brollFiles").value = "";
+};
+
 $("render").onclick = async () => {
   $("render").disabled = true;
   $("out").style.display = $("dl").style.display = "none";
   try {
     const r = await fetch(`/api/jobs/${jobId}/render`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ words: words.map(({ text, cut, emph }) => ({ text, cut, emph })) }) });
+      body: JSON.stringify({ words: words.map(({ text, cut, emph, broll }) => ({ text, cut, emph, broll })) }) });
     if (!r.ok) throw new Error((await r.json()).error);
     await wait("fertig");
     $("out").src = $("dl").href = `/api/jobs/${jobId}/reel.mp4?t=${Date.now()}`;

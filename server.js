@@ -42,7 +42,8 @@ let queue = Promise.resolve();
 
 const json = (res, code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
 const ID = /^[0-9a-f-]{36}$/;
-const EXT = /^\.(mp4|mov|m4v|webm|mkv|m4a|mp3|wav|aac|ogg)$/i;
+const EXT = /^\.(mp4|mov|m4v|webm|mkv|m4a|mp3|wav|aac|ogg|png|jpe?g|webp)$/i;
+const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
 const isUpload = (f) => typeof f === "string" && ID.test(f.slice(0, 36)) && EXT.test(f.slice(36));
 
 async function readJson(req) {
@@ -107,7 +108,7 @@ async function handle(req, res) {
   }
 
   const up = url.pathname.match(/^\/api\/uploads\/(.+)$/);
-  if (req.method === "GET" && up && isUpload(up[1])) return sendFile(req, res, join(DATA, "uploads", up[1]), "video/mp4");
+  if (req.method === "GET" && up && isUpload(up[1])) return sendFile(req, res, join(DATA, "uploads", up[1]), TYPES[extname(up[1]).toLowerCase()] ?? "video/mp4");
 
   if (req.method === "POST" && url.pathname === "/api/jobs") {
     const b = await readJson(req);
@@ -140,7 +141,7 @@ async function handle(req, res) {
     return json(res, 200, { status: job.status, error: job.error, plan, rendered: !!job.rendered });
   }
 
-  // Body: { words: [{ text, cut, emph }] } in the same order as plan.words.
+  // Body: { words: [{ text, cut, emph, broll: { file, layout } | null }] } in the same order as plan.words.
   if (req.method === "POST" && m[2] === "/render" && job.plan) {
     const { words } = await readJson(req);
     if (!Array.isArray(words) || words.length !== job.plan.words.length) return json(res, 400, { error: "Transkript passt nicht" });
@@ -148,6 +149,9 @@ async function handle(req, res) {
       ...w,
       text: String(words[i].text ?? w.text).trim().slice(0, 60) || w.text,
       cut: !!words[i].cut, emph: !!words[i].emph,
+      broll: isUpload(words[i].broll?.file)
+        ? { file: words[i].broll.file, path: join(DATA, "uploads", words[i].broll.file), layout: words[i].broll.layout === "full" ? "full" : "split" }
+        : null,
     }));
     job.rendered = false;
     enqueue(job, () => render(job, join(DATA, "jobs", m[1]), { ...job.plan, words: edited }), () => {

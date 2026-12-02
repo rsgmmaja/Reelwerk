@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { cutPauses, parseSilences, findHighlight, remapWords, captionGroups, fixTerms, markRetakes, cutRanges, autoEmphasis } from "./edit.js";
+import { motion } from "./motion.js";
+import { cutPauses, parseSilences, findHighlight, remapWords, fixTerms, markRetakes, cutRanges, autoEmphasis } from "./edit.js";
 
 const run = promisify(execFile);
 const HF = resolve("node_modules/.bin/hyperframes");
@@ -61,47 +62,30 @@ export async function analyze(job, dir) {
   return { src, words: autoEmphasis(words), silences: await silences(src) };
 }
 
-const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const f = (n) => n.toFixed(3);
 
-// Motion layer: word-by-word captions, emphasis cards, punch-in zooms on cuts, progress bar.
-function motion(words, cuts, len, w, h) {
-  const groups = captionGroups(words);
-  const caps = groups.map((g, i) => `<div class="cap" id="c${i}">${g.map((x) => `<span>${esc(x.text)}</span>`).join(" ")}</div>`).join("\n");
-  const emph = words.filter((x) => x.emph);
-  const cards = emph.map((x, i) => `<div class="emph" id="e${i}"><b>${esc(x.text.replace(/[.,!?;:]+$/, ""))}</b></div>`).join("\n");
-  const js = [
-    ...groups.map((g, i) => {
-      const s = Math.max(0.15, g[0].start), e = Math.max(s + 0.3, g.at(-1).end);
-      const pops = g.map((x, j) => `tl.from("#c${i} span:nth-child(${j + 1})",{y:30,scale:.7,opacity:0,duration:.16,ease:"back.out(3)"},${f(x.start)});`).join("");
-      return `tl.set("#c${i}",{visibility:"visible"},${f(s)});${pops}tl.to("#c${i}",{opacity:0,duration:.1},${f(e - 0.1)});tl.set("#c${i}",{visibility:"hidden"},${f(e)});`;
-    }),
-    ...emph.map((x, i) => {
-      const s = x.start, e = Math.min(len, Math.max(x.end + 0.7, s + 1.1));
-      return `tl.set("#e${i}",{visibility:"visible"},${f(s)});tl.from("#e${i} b",{scale:.3,rotation:-8,opacity:0,duration:.35,ease:"back.out(2.2)"},${f(s)});` +
-        `tl.to("#e${i} b",{scale:1.06,duration:${f(e - s - 0.5)},ease:"none"},${f(s + 0.35)});tl.to("#e${i}",{opacity:0,y:-40,duration:.15,ease:"power2.in"},${f(e - 0.15)});tl.set("#e${i}",{visibility:"hidden"},${f(e)});`;
-    }),
-    // Every cut alternates between a tight and a wide frame: the classic jump-cut punch-in.
-    ...cuts.map((t, i) => `tl.set("#cam",{scale:${i % 2 ? 1 : 1.12}},${f(t)});`),
-    `tl.fromTo("#bar",{scaleX:0},{scaleX:1,duration:${f(len)},ease:"none"},0);`,
-  ].join("\n");
-  const portrait = h > w;
-  const css = `
-#cam{position:absolute;inset:0;transform-origin:50% 35%}
-.cap{position:absolute;left:0;right:0;bottom:${portrait ? 672 : 110}px;padding:0 ${Math.round(w * 0.08)}px;text-align:center;visibility:hidden;overflow:visible;
- font-size:${Math.round(Math.min(w, h) * 0.07)}px;font-weight:900;line-height:1.1;color:#fff;text-transform:uppercase;
- -webkit-text-stroke:${Math.round(w / 180)}px #000;paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.45)}
-.cap span{display:inline-block}
-.cap span:nth-child(3n+2){color:#ffd400}
-.emph{position:absolute;left:0;right:0;top:${portrait ? "22%" : "12%"};text-align:center;visibility:hidden;overflow:visible}
-.emph b{display:inline-block;padding:.18em .5em;border-radius:.45em;font-size:${Math.round(Math.min(w, h) * 0.1)}px;font-weight:900;letter-spacing:-.03em;color:#fff;
- background:linear-gradient(135deg,#6a4cf5,#d44df0 60%,#ff7a3d);box-shadow:0 20px 60px rgba(0,0,0,.35)}
-#bar{position:absolute;left:0;right:0;bottom:0;height:${Math.round(h / 160)}px;background:linear-gradient(90deg,#6a4cf5,#d44df0,#ff7a3d);transform-origin:0 50%}`;
-  return { css, html: `<div data-track-kind="captions">\n${caps}\n</div>\n${cards}\n<div id="bar"></div>`, js };
+// Two synthetic sound effects, made once per render with ffmpeg (no sample files to license).
+const SFX = {
+  whoosh: "anoisesrc=d=0.5:c=pink:a=0.6,highpass=f=300,lowpass=f=4000,afade=t=in:d=0.3,afade=t=out:st=0.3:d=0.2",
+  pop: "sine=f=880:d=0.09,afade=t=out:st=0:d=0.09,volume=0.5",
+};
+
+// Mix every effect at its time into one track.
+async function sfxTrack(events, len, out) {
+  if (!events.length) return false;
+  const ins = events.flatMap((e) => ["-f", "lavfi", "-i", SFX[e.kind]]);
+  const graph = events.map((e, i) => `[${i}]adelay=${Math.round(e.t * 1000)}:all=1[s${i}];`).join("") +
+    events.map((_, i) => `[s${i}]`).join("") + `amix=inputs=${events.length}:normalize=0,volume=0.35,apad=whole_dur=${len}[a]`;
+  await run("ffmpeg", ["-v", "error", "-y", ...ins, "-filter_complex", graph, "-map", "[a]", "-t", String(len), out], BIG);
+  return true;
 }
 
-function compose({ w, h, len, visuals, audio, words, cuts }) {
-  const m = motion(words, cuts, len, w, h);
+const IMG = /\.(png|jpe?g|webp|gif)$/i;
+
+async function compose(dir, { w, h, len, visuals, audio, words, cuts, brolls }) {
+  const m = motion({ words, cuts, len, w, h, brolls });
+  const hasSfx = await sfxTrack(m.sfx, len, join(dir, "sfx.m4a"));
+  const sfx = hasSfx ? `<audio id="sfx" class="clip" src="sfx.m4a" data-start="0" data-duration="${f(len)}" data-track-index="2"></audio>` : "";
   return `<!doctype html>
 <html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=${w}, height=${h}">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
@@ -112,10 +96,11 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 ${m.css}
 </style></head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="${len.toFixed(2)}" data-width="${w}" data-height="${h}">
-<div id="cam">
+<div id="stage"><div id="cam">
 ${visuals.join("\n")}
-</div>
+</div></div>
 ${audio ?? ""}
+${sfx}
 ${m.html}
 </div>
 <script>
@@ -123,6 +108,20 @@ const tl = gsap.timeline({ paused: true });
 ${m.js}
 window.__timelines["main"] = tl;
 </script></body></html>`;
+}
+
+// B-roll attached to words: copied into the job, timed from the word for up to 2.5 s.
+async function placeBrolls(dir, words, len) {
+  const marked = words.filter((x) => x.broll);
+  return Promise.all(marked.map(async (x, k) => {
+    const ext = x.broll.file.slice(x.broll.file.lastIndexOf("."));
+    const src = `broll${k}${ext}`;
+    await copyFile(x.broll.path, join(dir, src));
+    const kind = IMG.test(ext) ? "img" : "video";
+    const max = kind === "img" ? 2.5 : Math.min(2.5, await duration(x.broll.path));
+    const e = Math.min(len, marked[k + 1]?.start ?? len, x.start + max);
+    return { src, kind, layout: x.broll.layout, s: x.start, e };
+  }));
 }
 
 // Step 2: render the (possibly edited) plan.
@@ -151,7 +150,8 @@ export async function render(job, dir, plan) {
     len = await duration(join(dir, "cut.mp4"));
     visuals = [`<video id="a" class="clip" src="cut.mp4" playsinline data-start="0" data-duration="${len}" data-track-index="0" data-has-audio="true"></video>`];
   }
-  await writeFile(join(dir, "index.html"), compose({ w, h, len, visuals, audio, words, cuts }));
+  const brolls = await placeBrolls(dir, words, len);
+  await writeFile(join(dir, "index.html"), await compose(dir, { w, h, len, visuals, audio, words, cuts, brolls }));
   job.step("Rendere Video");
   await run(HF, ["render", "-o", join(dir, "reel.mp4")], { ...BIG, cwd: dir });
   return join(dir, "reel.mp4");
