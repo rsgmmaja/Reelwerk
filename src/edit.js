@@ -139,3 +139,16 @@ export function captionGroups(words, max = 4) {
   });
   return groups;
 }
+
+// Lag (in envelope steps) that best lines up envelope `b` with `a`: a[i] ≈ b[i + lag].
+export function syncOffset(a, b, maxLag) {
+  const norm = (x) => { const m = x.reduce((s, v) => s + v, 0) / x.length; return x.map((v) => v - m); };
+  const A = norm(a), B = norm(b);
+  let best = 0, score = -Infinity;
+  for (let lag = -maxLag; lag <= maxLag; lag++) {
+    let s = 0;
+    for (let i = 0; i < A.length; i++) { const j = i + lag; if (j >= 0 && j < B.length) s += A[i] * B[j]; }
+    if (s > score) { score = s; best = lag; }
+  }
+  return best;
+}

@@ -17,6 +17,7 @@
   },
   "homepage": "https://github.com/rsgmmaja/reelwerk#readme",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "hyperframes": "^0.10.8"
   },
   "type": "module"

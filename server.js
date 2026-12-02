@@ -121,6 +121,8 @@ async function handle(req, res) {
       style: b.style, format: b.format,
       files: files.map((f) => join(DATA, "uploads", f)),
       voice: b.voice ? join(DATA, "uploads", b.voice) : null,
+      cam2: b.style === "podcast" && isUpload(b.cam2) ? join(DATA, "uploads", b.cam2) : null,
+      cutout: !!b.cutout, uploads: join(DATA, "uploads"),
       language: /^[a-z]{2}$/.test(b.language) ? b.language : "de",
       terms: [...TERMS, ...String(b.terms ?? "").split(/[,\n]/).map((t) => t.trim()).filter((t) => /^[\p{L}\p{N}-]{3,40}$/u.test(t))],
       highlight: !!b.highlight, maxLen: Math.min(90, Math.max(10, Number(b.maxLen) || 45)),

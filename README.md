@@ -11,6 +11,11 @@ Video rein, fertiges Reel raus: Whisper transkribiert, ffmpeg schneidet die Paus
 
 Formate: 9:16, 1:1, 16:9. Sprachen: Deutsch, Englisch, Italienisch, Französisch, Spanisch.
 
+## Extras (Podcast / Talk)
+
+- **Zweite Kamera**: gleiche Aufnahme aus anderem Winkel hochladen. Der Ton wird automatisch synchronisiert (bis ±30 s Versatz), an jedem zweiten Schnitt wechselt der Winkel.
+- **Text hinter dem Kopf**: die Person wird freigestellt, Schlagzeilen liegen dahinter. Läuft auf der CPU, das Rendern dauert deutlich länger (ca. 3 Minuten für 15 Sekunden).
+
 ## Ablauf
 
 1. **Analysieren**: Whisper transkribiert, Namen und Fachbegriffe werden korrigiert (z. B. „Realwork“ → „Reelwerk“), abgebrochene Satzanfänge und Pausen werden zum Schneiden markiert, lange Wörter als Schlagwörter vorgeschlagen.
@@ -33,7 +38,10 @@ Beim ersten Transkribieren lädt Whisper sein Modell von huggingface.co.
 
 1. Auf [railway.com](https://railway.com) anmelden (mit GitHub), Hobby-Plan wählen.
 2. **New Project → Deploy from GitHub repo → rsgmmaja/Reelwerk**. Railway findet das `Dockerfile` selbst. Unter *Settings → Source* den Branch wählen, der online gehen soll.
-3. Unter **Variables** anlegen: `APP_PASSWORD` = ein langes Passwort. Ohne diese Variable ist die Seite für alle offen.
+3. Unter **Variables** anlegen:
+   - `APP_PASSWORD` = ein langes Passwort. Ohne diese Variable ist die Seite für alle offen.
+   - `ANTHROPIC_API_KEY` (optional, von console.anthropic.com): Claude wählt Schlagwörter, B-Roll-Momente und zusätzliche Versprecher. Ohne Key werden lange Wörter betont.
+   - `PEXELS_API_KEY` (optional, kostenlos auf pexels.com/api): passende Stock-Videos als B-Roll werden automatisch geladen.
 4. Optional unter **Volumes**: ein Volume mit Mount-Pfad `/app/data` anlegen, damit laufende Aufträge einen Neustart überleben.
 5. Unter **Settings → Networking → Generate Domain** die Web-Adresse erzeugen. Der erste Build dauert ca. 10 Minuten (Whisper wird gebaut und das Sprachmodell geladen).
 

@@ -55,3 +55,10 @@ test("captionGroups breaks at sentence ends and word limit", () => {
   const g = captionGroups([w("a", 0, .1), w("b", .1, .2), w("c", .2, .3), w("d.", .3, .4), w("e", .4, .5)], 3);
   assert.deepEqual(g.map((x) => x.map((y) => y.text)), [["a", "b", "c"], ["d."], ["e"]]);
 });
+
+import { syncOffset } from "./edit.js";
+test("syncOffset finds the shift between two recordings", () => {
+  const a = Array.from({ length: 300 }, (_, i) => Math.abs(Math.sin(i * 0.37) * Math.cos(i * 0.11)));
+  const b = [...Array(42).fill(0), ...a];
+  assert.equal(syncOffset(a, b, 100), 42);
+});

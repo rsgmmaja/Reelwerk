@@ -29,4 +29,8 @@ RUN ffmpeg -v error -f lavfi -i sine=d=2 /tmp/warm.wav \
     && rm -f /tmp/warm.wav /tmp/transcript.json
 
 EXPOSE 3000
+# Background removal ("Text hinter dem Kopf") runs on CPU; skip the CUDA download.
+RUN npm install onnxruntime-node@1.21.1 --onnxruntime-node-install-cuda=skip \
+      --prefix /root/.cache/hyperframes/optional/onnxruntime-node@1.21.1
+
 CMD ["node", "server.js"]

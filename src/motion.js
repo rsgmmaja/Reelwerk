@@ -19,7 +19,7 @@ const ANGLES = [
 const ACCENT = "#e8f53b";
 const FLASH = ["#ff3b30", "#ffffff", "#6a4cf5"];
 
-export function motion({ words, cuts, len, w, h, brolls }) {
+export function motion({ words, cuts, len, w, h, brolls, cam2 = null, cutout = false }) {
   const portrait = h > w;
   const min = Math.min(w, h);
   const html = [], js = [], sfx = [];
@@ -65,7 +65,12 @@ export function motion({ words, cuts, len, w, h, brolls }) {
   const starts = [0, ...cuts];
   starts.forEach((s, i) => {
     const a = ANGLES[i % ANGLES.length], d = (starts[i + 1] ?? len) - s;
-    js.push(`tl.fromTo("#cam",{scale:${a.scale},xPercent:${a.x},yPercent:${a.y}},{scale:${f(a.scale * 1.04)},duration:${f(d)},ease:"none",immediateRender:${i === 0}},${f(s)});`);
+    // With a second camera, odd shots show it at a wide framing; the cutout follows camera A only.
+    // cam2: per-shot list of whether camera 2 covers it (null = one camera).
+    const two = !!cam2?.[i] && i % 2 === 1;
+    if (cam2) js.push(`tl.set("#v2",{opacity:${+two}},${f(s)});`);
+    if (cutout) js.push(`tl.set("#fg",{opacity:${+!two}},${f(s)});`);
+    js.push(`tl.fromTo("#cam,#fgcam",{scale:${a.scale},xPercent:${a.x},yPercent:${a.y}},{scale:${f(a.scale * 1.04)},duration:${f(d)},ease:"none",immediateRender:${i === 0}},${f(s)});`);
   });
 
   // B-roll: split (B-roll on top, speaker below) or full frame, entered with a colour flash.
@@ -77,29 +82,31 @@ export function motion({ words, cuts, len, w, h, brolls }) {
       : `<video id="b${k}" class="clip br" src="${b.src}" muted playsinline data-start="${f(s)}" data-duration="${f(e - s)}" data-track-index="${3 + k}" style="${box}"></video>`;
     html.push(tag);
     js.push(`tl.fromTo("#b${k}",{scale:1.15},{scale:1,duration:.45,ease:"power3.out",immediateRender:false},${f(s)});`);
-    if (b.layout === "split") js.push(`tl.set("#stage",{top:"50%"},${f(s)});tl.set("#stage",{top:0},${f(e)});`);
+    if (b.layout === "split") js.push(`tl.set("#stage,#fgstage",{top:"50%"},${f(s)});tl.set("#stage,#fgstage",{top:0},${f(e)});`);
     js.push(`tl.fromTo("#flash",{opacity:1,backgroundColor:"${FLASH[k % FLASH.length]}"},{opacity:0,duration:.2,ease:"power1.in",immediateRender:false},${f(s)});`);
     sfx.push({ t: Math.max(0, s - 0.15), kind: "whoosh" });
   });
   html.push(`<div id="flash"></div>`);
 
   const css = `
-#stage{position:absolute;left:0;right:0;top:0;bottom:0;overflow:hidden}
-#cam{position:absolute;inset:0;transform-origin:50% 30%}
-#cam video{object-position:50% 30%}
-.br{position:absolute;left:0;width:100%;object-fit:cover;z-index:2}
-#flash{position:absolute;inset:0;opacity:0;z-index:5;pointer-events:none}
-.cap{position:absolute;left:0;right:0;top:${portrait ? "61%" : "78%"};padding:0 ${Math.round(w * 0.1)}px;text-align:center;visibility:hidden;z-index:4;
+#stage,#fgstage{position:absolute;left:0;right:0;top:0;bottom:0;overflow:hidden}
+#fgstage{z-index:3;pointer-events:none}
+#cam,#fgcam{position:absolute;inset:0;transform-origin:50% 30%}
+#cam video,#fgcam video{object-position:50% 30%}
+#v2{opacity:0}
+.br{position:absolute;left:0;width:100%;object-fit:cover;z-index:4}
+#flash{position:absolute;inset:0;opacity:0;z-index:6;pointer-events:none}
+.cap{position:absolute;left:0;right:0;top:${portrait ? "61%" : "78%"};padding:0 ${Math.round(w * 0.1)}px;text-align:center;visibility:hidden;z-index:5;
  font-size:${Math.round(min * 0.058)}px;font-weight:700;letter-spacing:-.02em;line-height:1.15;color:#fff;
  text-shadow:0 2px 4px rgba(0,0,0,.5),0 4px 20px rgba(0,0,0,.45)}
 .cap span{display:inline-block}
-.hl{position:absolute;left:${Math.round(w * 0.05)}px;right:${Math.round(w * 0.05)}px;top:${portrait ? "8%" : "6%"};visibility:hidden;z-index:3;color:#fff;
+.hl{position:absolute;left:${Math.round(w * 0.05)}px;right:${Math.round(w * 0.05)}px;top:${cutout ? (portrait ? "17%" : "14%") : portrait ? "8%" : "6%"};visibility:hidden;z-index:2;color:#fff;
  text-shadow:0 4px 30px rgba(0,0,0,.35)}
 .hl .lead{display:flex;justify-content:space-between;font-size:${Math.round(min * 0.042)}px;font-weight:600;letter-spacing:-.01em;padding:0 2%}
 .hl .lead span:last-child{color:${ACCENT}}
 .giant{font-weight:900;letter-spacing:-.045em;line-height:.9;text-transform:uppercase;text-align:center;white-space:nowrap}
 .giant span{display:inline-block}
-.accent{position:absolute;left:${Math.round(w * 0.06)}px;top:${portrait ? "9%" : "8%"};visibility:hidden;z-index:3;transform-origin:0 50%;
+.accent{position:absolute;left:${Math.round(w * 0.06)}px;top:${portrait ? "9%" : "8%"};visibility:hidden;z-index:2;transform-origin:0 50%;
  font-size:${Math.round(min * 0.11)}px;font-weight:900;letter-spacing:-.04em;color:${ACCENT};text-shadow:0 4px 24px rgba(0,0,0,.35)}`;
 
   return { css, html: html.join("\n"), js: js.join("\n"), sfx };
