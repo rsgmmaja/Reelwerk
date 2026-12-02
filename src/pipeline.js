@@ -11,6 +11,7 @@ const BIG = { env: ENV, maxBuffer: 1 << 28 };
 
 export const FORMATS = { "9:16": [1080, 1920], "16:9": [1920, 1080], "1:1": [1080, 1080] };
 export const STYLES = ["podcast", "bts"];
+const MAX_SECONDS = 600; // longer sources tie up the single render queue for too long
 
 async function duration(file) {
   const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
@@ -47,6 +48,7 @@ async function cut(src, segs, out, audioOnly) {
 export async function analyze(job, dir) {
   await mkdir(dir, { recursive: true });
   const src = job.style === "bts" ? job.voice : job.files[0];
+  if ((await duration(src)) > MAX_SECONDS) throw new Error(`Aufnahme länger als ${MAX_SECONDS / 60} Minuten.`);
   job.step("Transkribiere");
   let words = await transcribe(src, dir, job.language);
   if (!words.length) throw new Error("Keine Sprache erkannt.");

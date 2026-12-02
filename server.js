@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, stat, readdir, rm } from "node:fs/promises";
+import { timingSafeEqual } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { join, extname, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,32 @@ import { analyze, render, FORMATS, STYLES } from "./src/pipeline.js";
 const DATA = resolve("data");
 const PORT = Number(process.env.PORT ?? 3000);
 const TERMS = ["Reelwerk"]; // always known, on top of what the user types
+const PASSWORD = process.env.APP_PASSWORD ?? "";
+const MAX_UPLOAD = 500 * 1024 * 1024;
+const KEEP_HOURS = 24;
+
+// shortcut: one shared password via HTTP Basic auth; replace with customer accounts.
+function authorized(req) {
+  if (!PASSWORD) return true;
+  const [, b64] = (req.headers.authorization ?? "").split(" ");
+  const pass = Buffer.from(b64 ?? "", "base64").toString().split(":").slice(1).join(":");
+  const a = Buffer.from(pass), b = Buffer.from(PASSWORD);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Uploads and renders are deleted after KEEP_HOURS.
+async function cleanup() {
+  const cutoff = Date.now() - KEEP_HOURS * 3600e3;
+  for (const sub of ["uploads", "jobs"]) {
+    const dir = join(DATA, sub);
+    for (const name of await readdir(dir).catch(() => [])) {
+      const p = join(dir, name);
+      if ((await stat(p)).mtimeMs < cutoff) await rm(p, { recursive: true, force: true });
+    }
+  }
+  for (const [id, job] of jobs) if (job.created < cutoff) jobs.delete(id);
+}
+setInterval(() => cleanup().catch(console.error), 3600e3).unref();
 // shortcut: jobs live in memory and run one at a time; use a queue/db once several people use it.
 const jobs = new Map();
 let queue = Promise.resolve();
@@ -49,6 +76,10 @@ async function sendFile(req, res, file, type) {
 async function handle(req, res) {
   const url = new URL(req.url, "http://x");
 
+  if (!authorized(req)) {
+    return res.writeHead(401, { "www-authenticate": 'Basic realm="Reelwerk", charset="UTF-8"' }).end("Passwort nötig");
+  }
+
   if (req.method === "GET" && url.pathname === "/") {
     return createReadStream("public/index.html").pipe(res.writeHead(200, { "content-type": "text/html; charset=utf-8" }));
   }
@@ -57,9 +88,21 @@ async function handle(req, res) {
   if (req.method === "POST" && url.pathname === "/api/upload") {
     const ext = extname(url.searchParams.get("name") ?? "");
     if (!EXT.test(ext)) return json(res, 400, { error: "Dateityp nicht unterstützt" });
+    if (Number(req.headers["content-length"]) > MAX_UPLOAD) return json(res, 413, { error: "Datei größer als 500 MB" });
     const id = randomUUID() + ext.toLowerCase();
     await mkdir(join(DATA, "uploads"), { recursive: true });
-    await pipeline(req, createWriteStream(join(DATA, "uploads", id)));
+    let bytes = 0;
+    try {
+      await pipeline(req, async function* (src) {
+        for await (const c of src) {
+          if ((bytes += c.length) > MAX_UPLOAD) throw new Error("Datei größer als 500 MB");
+          yield c;
+        }
+      }, createWriteStream(join(DATA, "uploads", id)));
+    } catch (e) {
+      await rm(join(DATA, "uploads", id), { force: true });
+      return json(res, 413, { error: e.message });
+    }
     return json(res, 200, { id });
   }
 
@@ -80,6 +123,7 @@ async function handle(req, res) {
       language: /^[a-z]{2}$/.test(b.language) ? b.language : "de",
       terms: [...TERMS, ...String(b.terms ?? "").split(/[,\n]/).map((t) => t.trim()).filter((t) => /^[\p{L}\p{N}-]{3,40}$/u.test(t))],
       highlight: !!b.highlight, maxLen: Math.min(90, Math.max(10, Number(b.maxLen) || 45)),
+      created: Date.now(),
       step(s) { this.status = s; },
     };
     jobs.set(id, job);

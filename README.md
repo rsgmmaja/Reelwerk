@@ -29,6 +29,18 @@ npm test
 
 Beim ersten Transkribieren lädt Whisper sein Modell von huggingface.co.
 
+## Online stellen (Railway)
+
+1. Auf [railway.com](https://railway.com) anmelden (mit GitHub), Hobby-Plan wählen.
+2. **New Project → Deploy from GitHub repo → rsgmmaja/Reelwerk**. Railway findet das `Dockerfile` selbst. Unter *Settings → Source* den Branch wählen, der online gehen soll.
+3. Unter **Variables** anlegen: `APP_PASSWORD` = ein langes Passwort. Ohne diese Variable ist die Seite für alle offen.
+4. Optional unter **Volumes**: ein Volume mit Mount-Pfad `/app/data` anlegen, damit laufende Aufträge einen Neustart überleben.
+5. Unter **Settings → Networking → Generate Domain** die Web-Adresse erzeugen. Der erste Build dauert ca. 10 Minuten (Whisper wird gebaut und das Sprachmodell geladen).
+
+Beim Öffnen fragt der Browser nach Benutzername und Passwort: Benutzername ist egal, Passwort ist `APP_PASSWORD`.
+
+Grenzen: Uploads bis 500 MB, Aufnahmen bis 10 Minuten, Aufträge laufen nacheinander, Dateien werden nach 24 Stunden gelöscht.
+
 ## Aufbau
 
 - `public/index.html`: Weboberfläche, gestaltet nach `DESIGN.md` (Framer-Vorlage aus awesome-design-md)
