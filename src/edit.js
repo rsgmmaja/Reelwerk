@@ -3,13 +3,14 @@
 // Keep [from, to] minus silences (from ffmpeg silencedetect, already >= the min pause),
 // leaving `pad` seconds of air on each side of a cut. Returns [[start, end], ...] in source time.
 // Word timings are not used here: Whisper stretches words over pauses.
+// A range may carry its own pad as a third value (0 for removed words: no air kept).
 export function cutPauses(silences, from, to, pad = 0.12) {
   const segs = [];
   let cur = from;
-  for (const [s, e] of silences) {
+  for (const [s, e, p = pad] of [...silences].sort((a, b) => a[0] - b[0])) {
     if (e <= cur || s >= to) continue;
-    if (s + pad > cur) segs.push([cur, Math.min(s + pad, to)]);
-    cur = Math.max(cur, e - pad);
+    if (s + p > cur) segs.push([cur, Math.min(s + p, to)]);
+    cur = Math.max(cur, e - p);
   }
   if (cur < to) segs.push([cur, to]);
   return segs.filter(([s, e]) => e - s > 0.05);
@@ -23,6 +24,68 @@ export function parseSilences(log) {
 }
 
 const endsSentence = (w) => /[.!?]["')\]]*$/.test(w.text);
+const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+function lev(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]++;
+    for (let j = 1; j <= b.length; j++) {
+      const t = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = t;
+    }
+  }
+  return d[b.length];
+}
+
+// Whisper spells unknown names by ear ("Realwork"): snap close words to the given terms.
+export function fixTerms(words, terms) {
+  return words.map((w) => {
+    const core = w.text.match(/[\p{L}\p{N}]+/u)?.[0];
+    if (!core || core.length < 4) return w;
+    const hit = terms.find((t) => t.toLowerCase() !== core.toLowerCase() && lev(core.toLowerCase(), t.toLowerCase()) <= (t.length >= 7 ? 2 : 1));
+    return hit ? { ...w, text: w.text.replace(core, hit) } : w;
+  });
+}
+
+// A restarted sentence repeats its first n words shortly after: cut the abandoned try.
+// Marks words with cut: true, returns a new list.
+export function markRetakes(words, n = 3, window = 25) {
+  const out = words.map((w) => ({ ...w }));
+  const key = (i) => out.slice(i, i + n).map((w) => norm(w.text)).join(" ");
+  for (let i = 0; i + n <= out.length; i++) {
+    for (let j = i + n; j + n <= out.length && j <= i + window; j++) {
+      if (key(i) !== key(j)) continue;
+      for (let k = i; k < j; k++) out[k].cut = true;
+      i = j - 1;
+      break;
+    }
+  }
+  return out;
+}
+
+// Ranges of cut words become cuts with no padding: [start, next kept word's start, 0].
+export function cutRanges(words) {
+  const ranges = [];
+  words.forEach((w, i) => {
+    if (!w.cut || words[i - 1]?.cut) return;
+    let j = i;
+    while (words[j + 1]?.cut) j++;
+    ranges.push([w.start, words[j + 1]?.start ?? words[j].end, 0]);
+  });
+  return ranges;
+}
+
+// shortcut: long words as emphasis, at most one every 4 s; the editor lets people pick.
+export function autoEmphasis(words, minLen = 9, gap = 4) {
+  let last = -Infinity;
+  return words.map((w) => {
+    if (w.cut || norm(w.text).length < minLen || w.start - last < gap) return w;
+    last = w.start;
+    return { ...w, emph: true };
+  });
+}
 
 // shortcut: picks the densest stretch of whole sentences, not the most interesting one;
 // swap in an LLM ranking of the transcript when quality matters.
@@ -44,8 +107,9 @@ export function findHighlight(words, maxLen = 45) {
 }
 
 // Map source-time words onto the timeline after keeping only `segs`.
-// A time inside a removed gap snaps to the next kept moment; words fully outside are dropped.
-export function remapWords(words, segs) {
+// A time inside a removed gap snaps to the next kept moment. Words are never dropped:
+// Whisper misplaces some into pauses although they are still heard, so they get a minimum length.
+export function remapWords(words, segs, minLen = 0.2) {
   const at = (t) => {
     let offset = 0;
     for (const [s, e] of segs) {
@@ -55,9 +119,10 @@ export function remapWords(words, segs) {
     }
     return Math.round(offset * 1000) / 1000;
   };
-  return words
-    .map((w) => ({ ...w, start: at(w.start), end: at(w.end) }))
-    .filter((w) => w.end - w.start > 0.02);
+  return words.map((w) => {
+    const start = at(w.start);
+    return { ...w, start, end: Math.max(at(w.end), Math.round((start + minLen) * 1000) / 1000) };
+  });
 }
 
 // 3-5 words per caption group, break at sentence end or a 150 ms pause.

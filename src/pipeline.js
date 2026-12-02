@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { cutPauses, parseSilences, findHighlight, remapWords, captionGroups } from "./edit.js";
+import { cutPauses, parseSilences, findHighlight, remapWords, captionGroups, fixTerms, markRetakes, cutRanges, autoEmphasis } from "./edit.js";
 
 const run = promisify(execFile);
 const HF = resolve("node_modules/.bin/hyperframes");
@@ -10,6 +10,7 @@ const ENV = { ...process.env, NODE_USE_ENV_PROXY: "1", HYPERFRAMES_SKIP_SKILLS: 
 const BIG = { env: ENV, maxBuffer: 1 << 28 };
 
 export const FORMATS = { "9:16": [1080, 1920], "16:9": [1920, 1080], "1:1": [1080, 1080] };
+export const STYLES = ["podcast", "bts"];
 
 async function duration(file) {
   const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
@@ -29,7 +30,7 @@ async function transcribe(file, dir, language) {
   // The CLI writes next to the input; its last JSON line names the file.
   const { transcriptPath } = JSON.parse(stdout.trim().split("\n").at(-1));
   const words = JSON.parse(await readFile(transcriptPath, "utf8"));
-  return words.filter((w) => /\w/.test(w.text));
+  return words.filter((w) => /\w/.test(w.text)).map(({ text, start, end }) => ({ text, start, end }));
 }
 
 // Cut `segs` out of `src` and join them. Audio only when `audioOnly`.
@@ -42,22 +43,63 @@ async function cut(src, segs, out, audioOnly) {
   await run("ffmpeg", ["-v", "error", "-y", "-i", src, "-filter_complex", graph, ...maps, "-c:a", "aac", out], BIG);
 }
 
-const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-
-function captionsHtml(words) {
-  const groups = captionGroups(words);
-  const html = groups.map((g, i) => `<div class="cap" id="c${i}">${g.map((w) => `<span>${esc(w.text)}</span>`).join(" ")}</div>`).join("\n");
-  const js = groups.map((g, i) => {
-    const s = Math.max(0.15, g[0].start), e = Math.max(s + 0.3, g.at(-1).end);
-    const pops = g.map((w, j) => `tl.from("#c${i} span:nth-child(${j + 1})",{scale:0.6,opacity:0,duration:0.14,ease:"back.out(3)"},${w.start.toFixed(3)});`).join("");
-    return `tl.set("#c${i}",{visibility:"visible"},${s.toFixed(3)});${pops}tl.to("#c${i}",{opacity:0,duration:0.1},${(e - 0.1).toFixed(3)});tl.set("#c${i}",{visibility:"hidden"},${e.toFixed(3)});`;
-  }).join("\n");
-  return { html, js };
+// Step 1: transcribe and propose the edit. People review it in the editor before rendering.
+export async function analyze(job, dir) {
+  await mkdir(dir, { recursive: true });
+  const src = job.style === "bts" ? job.voice : job.files[0];
+  job.step("Transkribiere");
+  let words = await transcribe(src, dir, job.language);
+  if (!words.length) throw new Error("Keine Sprache erkannt.");
+  words = markRetakes(fixTerms(words, job.terms));
+  if (job.highlight) {
+    const keep = new Set(findHighlight(words.filter((w) => !w.cut), job.maxLen));
+    words = words.map((w) => (w.cut || keep.has(w) ? w : { ...w, cut: true }));
+  }
+  job.step("Suche Pausen");
+  return { src, words: autoEmphasis(words), silences: await silences(src) };
 }
 
-function compose({ w, h, len, visuals, audio, words }) {
-  const caps = captionsHtml(words);
-  const bottom = h > w ? 672 : 110; // 9:16 safe area per HyperFrames caption guide
+const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const f = (n) => n.toFixed(3);
+
+// Motion layer: word-by-word captions, emphasis cards, punch-in zooms on cuts, progress bar.
+function motion(words, cuts, len, w, h) {
+  const groups = captionGroups(words);
+  const caps = groups.map((g, i) => `<div class="cap" id="c${i}">${g.map((x) => `<span>${esc(x.text)}</span>`).join(" ")}</div>`).join("\n");
+  const emph = words.filter((x) => x.emph);
+  const cards = emph.map((x, i) => `<div class="emph" id="e${i}"><b>${esc(x.text.replace(/[.,!?;:]+$/, ""))}</b></div>`).join("\n");
+  const js = [
+    ...groups.map((g, i) => {
+      const s = Math.max(0.15, g[0].start), e = Math.max(s + 0.3, g.at(-1).end);
+      const pops = g.map((x, j) => `tl.from("#c${i} span:nth-child(${j + 1})",{y:30,scale:.7,opacity:0,duration:.16,ease:"back.out(3)"},${f(x.start)});`).join("");
+      return `tl.set("#c${i}",{visibility:"visible"},${f(s)});${pops}tl.to("#c${i}",{opacity:0,duration:.1},${f(e - 0.1)});tl.set("#c${i}",{visibility:"hidden"},${f(e)});`;
+    }),
+    ...emph.map((x, i) => {
+      const s = x.start, e = Math.min(len, Math.max(x.end + 0.7, s + 1.1));
+      return `tl.set("#e${i}",{visibility:"visible"},${f(s)});tl.from("#e${i} b",{scale:.3,rotation:-8,opacity:0,duration:.35,ease:"back.out(2.2)"},${f(s)});` +
+        `tl.to("#e${i} b",{scale:1.06,duration:${f(e - s - 0.5)},ease:"none"},${f(s + 0.35)});tl.to("#e${i}",{opacity:0,y:-40,duration:.15,ease:"power2.in"},${f(e - 0.15)});tl.set("#e${i}",{visibility:"hidden"},${f(e)});`;
+    }),
+    // Every cut alternates between a tight and a wide frame: the classic jump-cut punch-in.
+    ...cuts.map((t, i) => `tl.set("#cam",{scale:${i % 2 ? 1 : 1.12}},${f(t)});`),
+    `tl.fromTo("#bar",{scaleX:0},{scaleX:1,duration:${f(len)},ease:"none"},0);`,
+  ].join("\n");
+  const portrait = h > w;
+  const css = `
+#cam{position:absolute;inset:0;transform-origin:50% 35%}
+.cap{position:absolute;left:0;right:0;bottom:${portrait ? 672 : 110}px;padding:0 ${Math.round(w * 0.08)}px;text-align:center;visibility:hidden;overflow:visible;
+ font-size:${Math.round(Math.min(w, h) * 0.07)}px;font-weight:900;line-height:1.1;color:#fff;text-transform:uppercase;
+ -webkit-text-stroke:${Math.round(w / 180)}px #000;paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.45)}
+.cap span{display:inline-block}
+.cap span:nth-child(3n+2){color:#ffd400}
+.emph{position:absolute;left:0;right:0;top:${portrait ? "22%" : "12%"};text-align:center;visibility:hidden;overflow:visible}
+.emph b{display:inline-block;padding:.18em .5em;border-radius:.45em;font-size:${Math.round(Math.min(w, h) * 0.1)}px;font-weight:900;letter-spacing:-.03em;color:#fff;
+ background:linear-gradient(135deg,#6a4cf5,#d44df0 60%,#ff7a3d);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#bar{position:absolute;left:0;right:0;bottom:0;height:${Math.round(h / 160)}px;background:linear-gradient(90deg,#6a4cf5,#d44df0,#ff7a3d);transform-origin:0 50%}`;
+  return { css, html: `<div data-track-kind="captions">\n${caps}\n</div>\n${cards}\n<div id="bar"></div>`, js };
+}
+
+function compose({ w, h, len, visuals, audio, words, cuts }) {
+  const m = motion(words, cuts, len, w, h);
   return `<!doctype html>
 <html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=${w}, height=${h}">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
@@ -65,73 +107,50 @@ function compose({ w, h, len, visuals, audio, words }) {
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:${w}px;height:${h}px;overflow:hidden;background:#000;font-family:"Inter",Arial,sans-serif}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cap{position:absolute;left:0;right:0;bottom:${bottom}px;padding:0 ${Math.round(w * 0.1)}px;text-align:center;visibility:hidden;overflow:visible;
- font-size:${Math.round(Math.min(w, h) * 0.072)}px;font-weight:900;line-height:1.1;color:#fff;text-transform:uppercase;
- -webkit-text-stroke:${Math.round(w / 180)}px #000;paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,.45)}
-.cap span{display:inline-block}
-.cap span:nth-child(2n){color:#ffd400}
+${m.css}
 </style></head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="${len.toFixed(2)}" data-width="${w}" data-height="${h}">
+<div id="cam">
 ${visuals.join("\n")}
-${audio ?? ""}
-<div data-track-kind="captions">
-${caps.html}
 </div>
+${audio ?? ""}
+${m.html}
 </div>
 <script>
 const tl = gsap.timeline({ paused: true });
-${caps.js}
+${m.js}
 window.__timelines["main"] = tl;
 </script></body></html>`;
 }
 
-async function render(dir, out) {
-  await run(HF, ["render", "-o", out], { ...BIG, cwd: dir });
-}
-
-// Podcast: one long video -> optional highlight -> pauses cut -> captions -> format.
-async function podcast(job, dir) {
+// Step 2: render the (possibly edited) plan.
+export async function render(job, dir, plan) {
   const [w, h] = FORMATS[job.format];
-  job.step("Transkribiere");
-  let words = await transcribe(job.files[0], dir, job.language);
-  if (!words.length) throw new Error("Keine Sprache im Video erkannt.");
-  if (job.highlight) words = findHighlight(words, job.maxLen);
-  job.step("Schneide Pausen");
-  const segs = cutPauses(await silences(job.files[0]), words[0].start, words.at(-1).end);
-  await cut(job.files[0], segs, join(dir, "cut.mp4"));
-  const len = await duration(join(dir, "cut.mp4"));
-  const visuals = [`<video id="a" class="clip" src="cut.mp4" playsinline data-start="0" data-duration="${len}" data-track-index="0" data-has-audio="true"></video>`];
-  return { w, h, len, visuals, words: remapWords(words, segs) };
-}
-
-// Behind the scenes: several clips cut to the rhythm of a voice memo.
-async function bts(job, dir) {
-  const [w, h] = FORMATS[job.format];
-  job.step("Transkribiere Sprachmemo");
-  const words = await transcribe(job.voice, dir, job.language);
-  if (!words.length) throw new Error("Keine Sprache im Sprachmemo erkannt.");
-  job.step("Schneide Pausen");
-  const segs = cutPauses(await silences(job.voice), words[0].start, words.at(-1).end);
-  await cut(job.voice, segs, join(dir, "voice.m4a"), true);
-  const len = await duration(join(dir, "voice.m4a"));
-  const slot = len / job.files.length;
-  const visuals = await Promise.all(job.files.map(async (f, i) => {
-    const name = `clip${i}.mp4`;
-    await copyFile(f, join(dir, name));
-    const start = Math.max(0, ((await duration(f)) - slot) / 2); // middle of each clip
-    return `<video id="v${i}" class="clip" src="${name}" muted playsinline data-start="${(i * slot).toFixed(3)}" data-duration="${slot.toFixed(3)}" data-media-start="${start.toFixed(3)}" data-track-index="0"></video>`;
-  }));
-  const audio = `<audio id="vo" class="clip" src="voice.m4a" data-start="0" data-duration="${len}" data-track-index="1"></audio>`;
-  return { w, h, len, visuals, audio, words: remapWords(words, segs) };
-}
-
-export const STYLES = { podcast, bts };
-
-export async function makeReel(job, dir) {
-  await mkdir(dir, { recursive: true });
-  const parts = await STYLES[job.style](job, dir);
-  await writeFile(join(dir, "index.html"), compose(parts));
+  const kept = plan.words.filter((x) => !x.cut);
+  if (!kept.length) throw new Error("Alle Wörter sind weggeschnitten.");
+  job.step("Schneide");
+  const segs = cutPauses([...plan.silences, ...cutRanges(plan.words)], kept[0].start, kept.at(-1).end);
+  let t = 0;
+  const cuts = segs.slice(0, -1).map(([s, e]) => (t += e - s)); // output times of each cut
+  const words = remapWords(kept, segs);
+  let visuals, audio, len;
+  if (job.style === "bts") {
+    await cut(plan.src, segs, join(dir, "voice.m4a"), true);
+    len = await duration(join(dir, "voice.m4a"));
+    const slot = len / job.files.length;
+    visuals = await Promise.all(job.files.map(async (file, i) => {
+      await copyFile(file, join(dir, `clip${i}.mp4`));
+      const start = Math.max(0, ((await duration(file)) - slot) / 2); // middle of each clip
+      return `<video id="v${i}" class="clip" src="clip${i}.mp4" muted playsinline data-start="${f(i * slot)}" data-duration="${f(slot)}" data-media-start="${f(start)}" data-track-index="0"></video>`;
+    }));
+    audio = `<audio id="vo" class="clip" src="voice.m4a" data-start="0" data-duration="${len}" data-track-index="1"></audio>`;
+  } else {
+    await cut(plan.src, segs, join(dir, "cut.mp4"));
+    len = await duration(join(dir, "cut.mp4"));
+    visuals = [`<video id="a" class="clip" src="cut.mp4" playsinline data-start="0" data-duration="${len}" data-track-index="0" data-has-audio="true"></video>`];
+  }
+  await writeFile(join(dir, "index.html"), compose({ w, h, len, visuals, audio, words, cuts }));
   job.step("Rendere Video");
-  await render(dir, join(dir, "reel.mp4"));
+  await run(HF, ["render", "-o", join(dir, "reel.mp4")], { ...BIG, cwd: dir });
   return join(dir, "reel.mp4");
 }

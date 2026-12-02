@@ -11,6 +11,12 @@ Video rein, fertiges Reel raus: Whisper transkribiert, ffmpeg schneidet die Paus
 
 Formate: 9:16, 1:1, 16:9. Sprachen: Deutsch, Englisch, Italienisch, Französisch, Spanisch.
 
+## Ablauf
+
+1. **Analysieren**: Whisper transkribiert, Namen und Fachbegriffe werden korrigiert (z. B. „Realwork“ → „Reelwerk“), abgebrochene Satzanfänge und Pausen werden zum Schneiden markiert, lange Wörter als Schlagwörter vorgeschlagen.
+2. **Editor**: Im Transkript per Klick Wörter schneiden, betonen, ändern oder anhören. Der Player zeigt das gesprochene Wort an.
+3. **Rendern**: Schnitt mit ffmpeg, Motion Design mit HyperFrames: Wort-für-Wort-Untertitel, animierte Schlagwort-Karten, Zoom-Sprünge an jedem Schnitt, Fortschrittsbalken. Danach weiter anpassen und neu rendern.
+
 ## Starten
 
 Voraussetzungen: Node.js 22.19 oder neuer, FFmpeg, Chrome sowie git, cmake und ein C-Compiler (für whisper.cpp). `npx hyperframes doctor` prüft das.

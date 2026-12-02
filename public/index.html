@@ -18,7 +18,9 @@
 body{margin:0;background:var(--canvas);color:var(--ink);font:400 15px/1.3 var(--body);letter-spacing:-.01em;
   font-feature-settings:"cv01","cv05","cv09","cv11","ss03"}
 main{max-width:720px;margin:0 auto;padding:96px 16px}
+main.wide{max-width:1100px}
 h1{font:500 clamp(62px,14vw,110px)/.85 var(--display);letter-spacing:-.05em;margin:0}
+h2{font:500 32px/1.13 var(--display);letter-spacing:-.03em;margin:0 0 8px}
 .lead{color:var(--ink-muted);font-size:18px;margin:20px 0 40px;max-width:30em}
 .spot{border-radius:30px;padding:32px;margin-bottom:40px;font-size:24px;line-height:1.3;
   background:linear-gradient(135deg,var(--violet),var(--magenta) 60%,var(--orange))}
@@ -30,33 +32,55 @@ legend{font:500 13px/1.2 var(--body);color:var(--ink-muted);margin-bottom:12px;p
 .opts label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 .opts input[type=radio]{position:absolute;opacity:0}
 .opts small{display:block;color:var(--ink-muted);font-weight:400;margin-top:4px}
-input[type=file],select,input[type=number]{width:100%;padding:10px 14px;border:0;border-radius:10px;background:var(--surface-1);color:var(--ink);font:inherit}
+input[type=file],input[type=text],select,input[type=number]{width:100%;padding:10px 14px;border:0;border-radius:10px;background:var(--surface-1);color:var(--ink);font:inherit}
 input:focus-visible,select:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent)}
 input[type=file]::file-selector-button{margin-right:12px;padding:8px 14px;border:0;border-radius:100px;background:var(--surface-2);color:var(--ink);font:500 14px var(--body);cursor:pointer}
 input[type=checkbox]{accent-color:var(--accent)}
+.hint{color:var(--ink-muted);font-size:13px;margin-top:8px}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .row label{display:flex;gap:8px;align-items:center}
 button{padding:14px 28px;min-height:48px;border:0;border-radius:100px;background:var(--ink);color:var(--on-primary);font:500 16px var(--body);cursor:pointer;transition:transform .1s}
+button.sec{background:var(--surface-1);color:var(--ink)}
 button:active{transform:scale(.97)}
 button:disabled{opacity:.4;cursor:wait}
 #status{margin:20px 0;color:var(--ink-muted);min-height:1.3em}
 #status.err{color:var(--coral)}
-video{width:100%;max-height:70vh;border-radius:20px;background:var(--surface-1);display:none}
+video{width:100%;border-radius:20px;background:var(--surface-1)}
+#out{max-height:70vh;display:none}
 a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-radius:100px;background:var(--surface-1);color:var(--ink);font-weight:500;text-decoration:none}
 [hidden]{display:none!important}
+
+/* Editor */
+.editor{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:30px;align-items:start}
+@media (max-width:809px){.editor{grid-template-columns:1fr}}
+.editor video{max-height:60vh;position:sticky;top:20px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:15px 0}
+.tools label{padding:8px 14px;border-radius:100px;background:var(--canvas);color:var(--ink-muted);cursor:pointer;font:500 14px var(--body)}
+.tools label:has(input:checked){background:var(--surface-2);color:var(--ink)}
+.tools label:has(input:focus-visible){outline:2px solid var(--accent)}
+.tools input{position:absolute;opacity:0}
+#words{background:var(--surface-1);border-radius:20px;padding:24px;font-size:18px;line-height:1.9;max-height:60vh;overflow:auto}
+#words span{padding:2px 3px;border-radius:6px;cursor:pointer}
+#words span:hover{background:var(--surface-2)}
+#words span.cut{text-decoration:line-through;color:#555}
+#words span.emph{background:linear-gradient(135deg,var(--violet),var(--magenta));color:#fff}
+#words span.now{box-shadow:0 0 0 1px var(--accent)}
+.legend{display:flex;gap:15px;flex-wrap:wrap;color:var(--ink-muted);font-size:13px;margin-top:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
 </style>
 </head>
 <body>
-<main>
+<main id="main">
+<section id="setup">
 <h1>Reelwerk</h1>
-<p class="lead">Video rein, fertiges Reel raus: geschnitten, untertitelt, im richtigen Format.</p>
-<div class="spot">Pausen raus, Untertitel drauf, Format gewählt. Den Rest macht Reelwerk.</div>
+<p class="lead">Video rein, fertiges Reel raus: geschnitten, untertitelt, mit Motion Design, im richtigen Format.</p>
+<div class="spot">Pausen und Versprecher raus, Untertitel drauf, Schlagwörter animiert. Vor dem Rendern kannst du alles anpassen.</div>
 
 <form id="f">
   <fieldset>
     <legend>Reel-Stil</legend>
     <div class="opts">
-      <label><input type="radio" name="style" value="podcast" checked> Podcast / Talk<small>Ein langes Video, Pausen raus, Untertitel</small></label>
+      <label><input type="radio" name="style" value="podcast" checked> Podcast / Talk<small>Ein Video, du sprichst in die Kamera</small></label>
       <label><input type="radio" name="style" value="bts"> Behind the Scenes<small>Mehrere Clips + Sprachmemo</small></label>
     </div>
   </fieldset>
@@ -84,8 +108,14 @@ a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-rad
     <legend>Highlight</legend>
     <div class="row">
       <label><input type="checkbox" id="highlight"> Nur die beste Stelle, max.</label>
-      <input type="number" id="maxLen" value="45" min="10" max="90" style="width:90px"> Sek.
+      <input type="number" id="maxLen" value="45" min="10" max="90" style="width:90px" aria-label="Maximale Länge in Sekunden"> Sek.
     </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Namen &amp; Fachbegriffe</legend>
+    <input type="text" id="terms" placeholder="z. B. Lazzari, Innsbruck, Canva">
+    <p class="hint">Komma-getrennt. Reelwerk korrigiert ähnlich klingende Wörter im Transkript auf diese Schreibweise.</p>
   </fieldset>
 
   <fieldset>
@@ -96,8 +126,31 @@ a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-rad
     </select>
   </fieldset>
 
-  <button id="go">Reel erstellen</button>
+  <button id="go">Analysieren</button>
 </form>
+</section>
+
+<section id="edit" hidden>
+  <h2>Schnitt &amp; Transkript</h2>
+  <p class="lead" style="margin:0 0 10px">Reelwerk hat Pausen und Versprecher schon markiert. Wähle ein Werkzeug und klicke auf Wörter.</p>
+  <div class="tools" role="radiogroup" aria-label="Werkzeug">
+    <label><input type="radio" name="tool" value="cut" checked> ✂ Schneiden</label>
+    <label><input type="radio" name="tool" value="emph"> ★ Betonen</label>
+    <label><input type="radio" name="tool" value="text"> ✎ Text ändern</label>
+    <label><input type="radio" name="tool" value="play"> ▶ Anhören</label>
+  </div>
+  <div class="editor">
+    <video id="src" controls playsinline preload="metadata"></video>
+    <div>
+      <div id="words"></div>
+      <div class="legend"><span><s>durchgestrichen</s> = wird rausgeschnitten</span><span>farbig = großes animiertes Schlagwort</span></div>
+    </div>
+  </div>
+  <div class="actions">
+    <button id="render">Reel rendern</button>
+    <button class="sec" id="restart">Neues Video</button>
+  </div>
+</section>
 
 <p id="status" role="status"></p>
 <video id="out" controls playsinline></video>
@@ -107,6 +160,9 @@ a.dl{display:none;width:max-content;margin-top:15px;padding:10px 15px;border-rad
 <script>
 const $ = (id) => document.getElementById(id);
 const style = () => document.querySelector("[name=style]:checked").value;
+const tool = () => document.querySelector("[name=tool]:checked").value;
+const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
+let jobId = null, words = [];
 
 document.querySelectorAll("[name=style]").forEach((r) => r.onchange = () => {
   const bts = style() === "bts";
@@ -124,12 +180,52 @@ async function upload(file) {
   return j.id;
 }
 
-const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
+// Polls until the job leaves the working states; returns its last status body.
+async function wait(until) {
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, 1500));
+    const s = await (await fetch("/api/jobs/" + jobId)).json();
+    if (s.status === "fehler") throw new Error(s.error);
+    if (s.status === until) return s;
+    say(s.status + " …");
+  }
+}
+
+function drawWords() {
+  $("words").replaceChildren(...words.map((w, i) => {
+    const s = document.createElement("span");
+    s.textContent = w.text;
+    s.className = (w.cut ? "cut " : "") + (w.emph ? "emph" : "");
+    s.dataset.i = i;
+    s.title = w.start.toFixed(1) + " s";
+    return [s, " "];
+  }).flat());
+}
+
+$("words").onclick = (e) => {
+  const i = e.target.dataset?.i;
+  if (i == null) return;
+  const w = words[i];
+  const t = tool();
+  if (t === "cut") w.cut = !w.cut;
+  if (t === "emph") w.emph = !w.emph;
+  if (t === "text") { const v = prompt("Wort ändern:", w.text); if (v?.trim()) w.text = v.trim(); }
+  $("src").currentTime = w.start;
+  if (t === "play") $("src").play();
+  drawWords();
+};
+
+// Highlight the word being spoken in the source player.
+$("src").ontimeupdate = () => {
+  const t = $("src").currentTime;
+  document.querySelectorAll("#words span.now").forEach((s) => s.classList.remove("now"));
+  const i = words.findIndex((w) => t >= w.start && t < w.end);
+  if (i >= 0) $("words").querySelector(`[data-i="${i}"]`)?.classList.add("now");
+};
 
 $("f").onsubmit = async (e) => {
   e.preventDefault();
   $("go").disabled = true;
-  $("out").style.display = $("dl").style.display = "none";
   try {
     say("Lade Dateien hoch …");
     const files = [];
@@ -137,27 +233,46 @@ $("f").onsubmit = async (e) => {
     const voice = style() === "bts" ? await upload($("voice").files[0]) : null;
     const r = await fetch("/api/jobs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
       style: style(), format: document.querySelector("[name=format]:checked").value, files, voice,
-      language: $("language").value, highlight: $("highlight").checked, maxLen: $("maxLen").value,
+      language: $("language").value, highlight: $("highlight").checked, maxLen: $("maxLen").value, terms: $("terms").value,
     }) });
-    const { id, error } = await r.json();
-    if (!r.ok) throw new Error(error);
-    for (;;) {
-      await new Promise((ok) => setTimeout(ok, 2000));
-      const s = await (await fetch("/api/jobs/" + id)).json();
-      if (s.status === "fehler") throw new Error(s.error);
-      if (s.status === "fertig") break;
-      say(s.status + " …");
-    }
-    const src = "/api/jobs/" + id + "/reel.mp4";
-    $("out").src = $("dl").href = src;
-    $("out").style.display = $("dl").style.display = "block";
-    say("Fertig!");
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    jobId = j.id;
+    const { plan } = await wait("bereit");
+    words = plan.words;
+    $("src").src = "/api/uploads/" + plan.src;
+    drawWords();
+    $("setup").hidden = true;
+    $("edit").hidden = false;
+    $("main").classList.add("wide");
+    say("");
   } catch (err) {
     say("Fehler: " + err.message, true);
   } finally {
     $("go").disabled = false;
   }
 };
+
+$("render").onclick = async () => {
+  $("render").disabled = true;
+  $("out").style.display = $("dl").style.display = "none";
+  try {
+    const r = await fetch(`/api/jobs/${jobId}/render`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ words: words.map(({ text, cut, emph }) => ({ text, cut, emph })) }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    await wait("fertig");
+    $("out").src = $("dl").href = `/api/jobs/${jobId}/reel.mp4?t=${Date.now()}`;
+    $("out").style.display = $("dl").style.display = "block";
+    say("Fertig! Du kannst weiter anpassen und neu rendern.");
+    $("out").scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    say("Fehler: " + err.message, true);
+  } finally {
+    $("render").disabled = false;
+  }
+};
+
+$("restart").onclick = () => location.reload();
 </script>
 </body>
 </html>

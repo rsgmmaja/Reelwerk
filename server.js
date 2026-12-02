@@ -2,12 +2,13 @@ import { createServer } from "node:http";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import { join, extname, resolve } from "node:path";
+import { join, extname, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
-import { makeReel, FORMATS, STYLES } from "./src/pipeline.js";
+import { analyze, render, FORMATS, STYLES } from "./src/pipeline.js";
 
 const DATA = resolve("data");
 const PORT = Number(process.env.PORT ?? 3000);
+const TERMS = ["Reelwerk"]; // always known, on top of what the user types
 // shortcut: jobs live in memory and run one at a time; use a queue/db once several people use it.
 const jobs = new Map();
 let queue = Promise.resolve();
@@ -15,11 +16,34 @@ let queue = Promise.resolve();
 const json = (res, code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
 const ID = /^[0-9a-f-]{36}$/;
 const EXT = /^\.(mp4|mov|m4v|webm|mkv|m4a|mp3|wav|aac|ogg)$/i;
+const isUpload = (f) => typeof f === "string" && ID.test(f.slice(0, 36)) && EXT.test(f.slice(36));
 
 async function readJson(req) {
   let s = "";
-  for await (const c of req) if ((s += c).length > 1e5) throw new Error("zu groß");
+  for await (const c of req) if ((s += c).length > 2e6) throw new Error("zu groß");
   return JSON.parse(s);
+}
+
+// Runs `work` in the queue, keeps status/error on the job.
+function enqueue(job, work, done) {
+  job.status = "wartet"; job.error = null;
+  queue = queue.then(work)
+    .then((r) => done(r))
+    .catch((e) => { job.status = "fehler"; job.error = String(e.stderr || e.message).slice(-500); });
+}
+
+// Files with Range support, so the editor's player can seek.
+async function sendFile(req, res, file, type) {
+  const { size } = await stat(file);
+  const m = req.headers.range?.match(/bytes=(\d*)-(\d*)/);
+  if (!m) {
+    res.writeHead(200, { "content-type": type, "content-length": size, "accept-ranges": "bytes" });
+    return createReadStream(file).pipe(res);
+  }
+  const start = m[1] ? +m[1] : size - +m[2], end = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+  if (start > end || start < 0) return res.writeHead(416, { "content-range": `bytes */${size}` }).end();
+  res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes" });
+  createReadStream(file, { start, end }).pipe(res);
 }
 
 async function handle(req, res) {
@@ -39,38 +63,56 @@ async function handle(req, res) {
     return json(res, 200, { id });
   }
 
+  const up = url.pathname.match(/^\/api\/uploads\/(.+)$/);
+  if (req.method === "GET" && up && isUpload(up[1])) return sendFile(req, res, join(DATA, "uploads", up[1]), "video/mp4");
+
   if (req.method === "POST" && url.pathname === "/api/jobs") {
     const b = await readJson(req);
-    const upload = (f) => (typeof f === "string" && ID.test(f.slice(0, 36)) && EXT.test(f.slice(36)) ? join(DATA, "uploads", f) : null);
-    const files = (b.files ?? []).map(upload);
-    const voice = b.voice ? upload(b.voice) : null;
-    if (!STYLES[b.style] || !FORMATS[b.format] || !files.length || files.includes(null)) return json(res, 400, { error: "Ungültige Eingabe" });
-    if (b.style === "bts" && !voice) return json(res, 400, { error: "Sprachmemo fehlt" });
+    const files = b.files ?? [];
+    if (!STYLES.includes(b.style) || !FORMATS[b.format] || !files.length || !files.every(isUpload)) return json(res, 400, { error: "Ungültige Eingabe" });
+    if (b.style === "bts" && !isUpload(b.voice)) return json(res, 400, { error: "Sprachmemo fehlt" });
 
     const id = randomUUID();
     const job = {
-      style: b.style, format: b.format, files, voice,
+      style: b.style, format: b.format,
+      files: files.map((f) => join(DATA, "uploads", f)),
+      voice: b.voice ? join(DATA, "uploads", b.voice) : null,
       language: /^[a-z]{2}$/.test(b.language) ? b.language : "de",
+      terms: [...TERMS, ...String(b.terms ?? "").split(/[,\n]/).map((t) => t.trim()).filter((t) => /^[\p{L}\p{N}-]{3,40}$/u.test(t))],
       highlight: !!b.highlight, maxLen: Math.min(90, Math.max(10, Number(b.maxLen) || 45)),
-      status: "wartet", error: null,
       step(s) { this.status = s; },
     };
     jobs.set(id, job);
-    queue = queue.then(() => makeReel(job, join(DATA, "jobs", id)))
-      .then(() => job.step("fertig"))
-      .catch((e) => { job.status = "fehler"; job.error = String(e.stderr || e.message).slice(-500); });
+    enqueue(job, () => analyze(job, join(DATA, "jobs", id)), (plan) => { job.plan = plan; job.status = "bereit"; });
     return json(res, 200, { id });
   }
 
-  const m = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]{36})(\/reel\.mp4)?$/);
+  const m = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]{36})(\/render|\/reel\.mp4)?$/);
   const job = m && jobs.get(m[1]);
-  if (req.method === "GET" && job && !m[2]) return json(res, 200, { status: job.status, error: job.error });
-  if (req.method === "GET" && job?.status === "fertig") {
-    const file = join(DATA, "jobs", m[1], "reel.mp4");
-    const { size } = await stat(file);
-    res.writeHead(200, { "content-type": "video/mp4", "content-length": size, "content-disposition": 'inline; filename="reel.mp4"' });
-    return createReadStream(file).pipe(res);
+  if (!job) return json(res, 404, { error: "Nicht gefunden" });
+
+  if (req.method === "GET" && !m[2]) {
+    const plan = job.plan && { src: basename(job.plan.src), words: job.plan.words };
+    return json(res, 200, { status: job.status, error: job.error, plan, rendered: !!job.rendered });
   }
+
+  // Body: { words: [{ text, cut, emph }] } in the same order as plan.words.
+  if (req.method === "POST" && m[2] === "/render" && job.plan) {
+    const { words } = await readJson(req);
+    if (!Array.isArray(words) || words.length !== job.plan.words.length) return json(res, 400, { error: "Transkript passt nicht" });
+    const edited = job.plan.words.map((w, i) => ({
+      ...w,
+      text: String(words[i].text ?? w.text).trim().slice(0, 60) || w.text,
+      cut: !!words[i].cut, emph: !!words[i].emph,
+    }));
+    job.rendered = false;
+    enqueue(job, () => render(job, join(DATA, "jobs", m[1]), { ...job.plan, words: edited }), () => {
+      job.plan.words = edited; job.rendered = true; job.status = "fertig";
+    });
+    return json(res, 200, { ok: true });
+  }
+
+  if (req.method === "GET" && m[2] === "/reel.mp4" && job.rendered) return sendFile(req, res, join(DATA, "jobs", m[1], "reel.mp4"), "video/mp4");
 
   json(res, 404, { error: "Nicht gefunden" });
 }
